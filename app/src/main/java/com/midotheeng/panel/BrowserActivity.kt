@@ -429,7 +429,16 @@ class BrowserActivity : ComponentActivity() {
                 IconButton(onClick = { tab.web.goForward() }, enabled = tab.canForward) {
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, "Forward", tint = if (tab.canForward) BInk else BLine)
                 }
-                IconButton(onClick = { toPanel() }) { Icon(Icons.Filled.Home, "Panel", tint = BInk) }
+                // Clear way back to the survey list — the browser stays open behind it.
+                Row(
+                    Modifier.clip(RoundedCornerShape(50)).background(BEmber).clickable { toPanel() }
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Home, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Surveys", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                }
                 // Tab counter
                 Box(
                     Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).clickable { showTabs = !showTabs },
