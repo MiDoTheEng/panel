@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
@@ -218,6 +219,7 @@ private fun HomeScreen(
                 }
             }
         }
+        item { BrowserButton() }
         items(sorted, key = { it.id }) { pl ->
             PlatformCard(pl, onClick = { onOpen(pl) }, onOpenSite = { Browsers.open(ctx, pl) }, onLog = { onLog(pl) })
         }
@@ -233,6 +235,32 @@ private fun HomeScreen(
             PlatformCard(pl, onClick = { onOpen(pl) }, onOpenSite = { Browsers.open(ctx, pl) }, onLog = { onLog(pl) })
         }
     }
+}
+
+/** Home-screen button: pick the browser the whole app opens platforms in. */
+@Composable
+private fun BrowserButton() {
+    val ctx = LocalContext.current
+    val pkg by Store.defaultBrowser.collectAsStateWithLifecycle()
+    var picking by remember { mutableStateOf(false) }
+    val name = Browsers.label(ctx, pkg)
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card)
+            .border(1.dp, Line, RoundedCornerShape(16.dp))
+            .clickable { picking = true }.padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Add, null, tint = Ember)
+        Spacer(Modifier.width(10.dp))
+        Text("Choose browser", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(name ?: "تلقائي", color = Muted, fontSize = 13.sp)
+    }
+    if (picking) BrowserPicker(
+        current = pkg,
+        firstOption = "تلقائي (أبليكيشن المنصة أو متصفح الموبايل)",
+        onPick = { Store.setDefaultBrowser(ctx, it); picking = false },
+        onDismiss = { picking = false },
+    )
 }
 
 @Composable
