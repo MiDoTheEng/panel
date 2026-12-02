@@ -213,6 +213,30 @@ private fun HomeScreen(
                     "$unpriced platform(s) not counted until you set the point value",
                     color = Ember, fontSize = 12.sp,
                 )
+                // Every platform with its balance underneath, three to a row.
+                if (visible.isNotEmpty()) {
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider(color = Paper.copy(alpha = 0.15f))
+                    Spacer(Modifier.height(12.dp))
+                    visible.chunked(3).forEach { row ->
+                        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                            row.forEach { pl ->
+                                Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { onOpen(pl) }.padding(end = 6.dp)) {
+                                    Text(pl.name, color = Paper.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        money(pl, pl.balance), color = if (pl.ready) Color(0xFF7FD4A8) else Paper,
+                                        fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                    pl.aed(pl.balance)?.let {
+                                        Text("≈ " + aedText(it), color = Paper.copy(alpha = 0.5f), fontSize = 11.sp, maxLines = 1)
+                                    }
+                                }
+                            }
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                    HorizontalDivider(color = Paper.copy(alpha = 0.15f))
+                }
                 Spacer(Modifier.height(16.dp))
                 Row {
                     Figure("Last 7 days", aedText(st.week), Modifier.weight(1f))
