@@ -207,17 +207,8 @@ private fun HomeScreen(
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Ink).padding(20.dp),
             ) {
-                Text("Balance across all platforms", color = Paper.copy(alpha = 0.7f), fontSize = 13.sp)
-                Text("≈ " + aedText(balanceAed), color = Paper, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                if (unpriced > 0) Text(
-                    "$unpriced platform(s) not counted until you set the point value",
-                    color = Ember, fontSize = 12.sp,
-                )
                 // Every platform with its balance underneath, three to a row.
                 if (visible.isNotEmpty()) {
-                    Spacer(Modifier.height(14.dp))
-                    HorizontalDivider(color = Paper.copy(alpha = 0.15f))
-                    Spacer(Modifier.height(12.dp))
                     visible.chunked(3).forEach { row ->
                         Row(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                             row.forEach { pl ->

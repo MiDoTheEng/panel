@@ -12,8 +12,8 @@ android {
         applicationId = "com.midotheeng.panel"
         minSdk = 28
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.8"
+        versionCode = 10
+        versionName = "1.9"
     }
 
     signingConfigs {
