@@ -725,6 +725,36 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
         }
+        var icon by remember { mutableStateOf(AppIcon.current(ctx)) }
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Card).padding(16.dp)) {
+            Text("App icon colour", fontWeight = FontWeight.Bold)
+            Text(
+                "Changes Panel's icon on your home screen and app drawer. The launcher can take a few seconds to update.",
+                color = Muted, fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(12.dp))
+            AppIcon.all.chunked(4).forEach { row ->
+                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    row.forEach { c ->
+                        val on = c.key == icon
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
+                            Box(
+                                Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(c.color)
+                                    .border(3.dp, if (on) Ember.copy(alpha = if (c.key == "ember") 0f else 1f) else Color.Transparent, RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        if (!on) {
+                                            AppIcon.set(ctx, c.key); icon = c.key
+                                            Toast.makeText(ctx, "Icon changed to ${c.name}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) { if (on) Text("✓", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp) }
+                            Text(c.name, fontSize = 11.sp, color = if (on) Ink else Muted, modifier = Modifier.padding(top = 4.dp))
+                        }
+                    }
+                }
+            }
+        }
         val defaultPkg by Store.defaultBrowser.collectAsStateWithLifecycle()
         var pickDefault by remember { mutableStateOf(false) }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Card).padding(16.dp)) {

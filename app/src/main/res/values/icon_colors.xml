@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="icon_ink">#16181D</color>
+    <color name="icon_ember">#E8553A</color>
+    <color name="icon_green">#2E7D5B</color>
+    <color name="icon_blue">#2F5BD3</color>
+    <color name="icon_purple">#6B4FBB</color>
+    <color name="icon_pink">#D6457A</color>
+    <color name="icon_teal">#138A8A</color>
+    <color name="icon_gold">#C99A2E</color>
+</resources>
