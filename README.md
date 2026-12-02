@@ -6,6 +6,7 @@ All your paid-survey platforms in one place (Prolific, YouGov, Toluna, Ipsos iSa
 - Log each survey: amount + minutes → balance, AED value, week / month earnings, AED per hour per platform
 - Progress to each payout threshold, with a "ready to cash out" alert
 - "New survey" alerts: picks up notifications from the platforms' apps and their invitation emails (Gmail, Outlook …) — no polling
+- Pick the browser each platform opens in (or one default for all)
 - Optional daily reminder (one inexact alarm a day — nothing runs in the background)
 - Everything stays on the phone
 

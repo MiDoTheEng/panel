@@ -101,11 +101,6 @@ private fun parse(s: String): Double? {
     return t.toDoubleOrNull()
 }
 
-private fun openPlatform(ctx: Context, pl: Platform) {
-    Store.clearNew(ctx, pl.id)
-    open(ctx, pl.url)
-}
-
 private fun ago(t: Long): String {
     val m = ((System.currentTimeMillis() - t) / 60_000).coerceAtLeast(0)
     return when {
@@ -114,12 +109,6 @@ private fun ago(t: Long): String {
         m < 60 * 24 -> "من ${m / 60} س"
         else -> "من ${m / (60 * 24)} يوم"
     }
-}
-
-private fun open(ctx: Context, url: String) {
-    // App links send this to the platform's app when it's installed, otherwise the browser.
-    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        .onFailure { Toast.makeText(ctx, "مش قادر أفتح اللينك", Toast.LENGTH_SHORT).show() }
 }
 
 private val dateFmt = SimpleDateFormat("d MMM  HH:mm", Locale.US)
@@ -230,7 +219,7 @@ private fun HomeScreen(
             }
         }
         items(sorted, key = { it.id }) { pl ->
-            PlatformCard(pl, onClick = { onOpen(pl) }, onOpenSite = { openPlatform(ctx, pl) }, onLog = { onLog(pl) })
+            PlatformCard(pl, onClick = { onOpen(pl) }, onOpenSite = { Browsers.open(ctx, pl) }, onLog = { onLog(pl) })
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -241,7 +230,7 @@ private fun HomeScreen(
             }
         }
         if (showHidden) items(hidden, key = { it.id }) { pl ->
-            PlatformCard(pl, onClick = { onOpen(pl) }, onOpenSite = { openPlatform(ctx, pl) }, onLog = { onLog(pl) })
+            PlatformCard(pl, onClick = { onOpen(pl) }, onOpenSite = { Browsers.open(ctx, pl) }, onLog = { onLog(pl) })
         }
     }
 }
@@ -351,7 +340,7 @@ private fun DetailScreen(
         if (pl.note.isNotBlank()) item { Text(pl.note, color = Muted, fontSize = 13.sp) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { openPlatform(ctx, pl) }, modifier = Modifier.weight(1f)) { Text("افتح", color = Ink) }
+                OutlinedButton(onClick = { Browsers.open(ctx, pl) }, modifier = Modifier.weight(1f)) { Text("افتح", color = Ink) }
                 OutlinedButton(onClick = onCashout, modifier = Modifier.weight(1f), enabled = pl.balance > 0) {
                     Text("سحب", color = if (pl.balance > 0) Good else Muted)
                 }
@@ -449,6 +438,9 @@ private fun EditDialog(pl: Platform, isNew: Boolean, onDone: (deleted: Boolean) 
     var bal by remember { mutableStateOf(num(pl.balance).replace(",", "")) }
     var note by remember { mutableStateOf(pl.note) }
     var match by remember { mutableStateOf(pl.match) }
+    var browser by remember { mutableStateOf(pl.browser) }
+    var picking by remember { mutableStateOf(false) }
+    val defaultPkg by Store.defaultBrowser.collectAsStateWithLifecycle()
     var hidden by remember { mutableStateOf(pl.hidden) }
     var sureDelete by remember { mutableStateOf(false) }
     val ok = name.isNotBlank() && unit.isNotBlank()
@@ -466,6 +458,11 @@ private fun EditDialog(pl: Platform, isNew: Boolean, onDone: (deleted: Boolean) 
                 Field("الرصيد الحالي ($unit)", bal, KeyboardType.Decimal) { bal = it }
                 Field("ملاحظة", note) { note = it }
                 Field("كلمات التعرّف على إشعاراتها (بفاصلة)", match) { match = it }
+                Choice(
+                    "المتصفح",
+                    Browsers.label(ctx, browser)
+                        ?: ("زي الإعدادات" + (Browsers.label(ctx, defaultPkg)?.let { " ($it)" } ?: "")),
+                ) { picking = true }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("اخفيها من الرئيسية", modifier = Modifier.weight(1f))
                     Switch(checked = hidden, onCheckedChange = { hidden = it })
@@ -483,12 +480,20 @@ private fun EditDialog(pl: Platform, isNew: Boolean, onDone: (deleted: Boolean) 
                         balance = parse(bal)?.coerceAtLeast(0.0) ?: pl.balance,
                         note = note.trim(), hidden = hidden,
                         match = match.trim().ifBlank { defaultMatch(name) },
+                        browser = browser,
                     )
                 )
                 onDone(false)
             }) { Text("حفظ", color = if (ok) Ink else Muted) }
         },
         dismissButton = { TextButton(onClick = { onDone(false) }) { Text("إلغاء", color = Muted) } },
+    )
+
+    if (picking) BrowserPicker(
+        current = browser,
+        firstOption = "زي الإعدادات",
+        onPick = { browser = it; picking = false },
+        onDismiss = { picking = false },
     )
 
     if (sureDelete) AlertDialog(
@@ -510,6 +515,44 @@ private fun Field(label: String, value: String, type: KeyboardType = KeyboardTyp
     )
 }
 
+@Composable
+private fun Choice(label: String, value: String, onClick: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).border(1.dp, Color(0xFFD5CFC3), RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Text(label, color = Muted, fontSize = 12.sp)
+        Text(value, fontSize = 16.sp)
+    }
+}
+
+/** List of installed browsers. "" = [firstOption] (no specific browser). */
+@Composable
+private fun BrowserPicker(current: String, firstOption: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val list = remember { Browsers.installed(ctx) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("افتح في") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                (listOf(Browser("", firstOption)) + list).forEach { b ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onPick(b.pkg) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = b.pkg == current, onClick = { onPick(b.pkg) })
+                        Text(b.label, fontSize = 16.sp)
+                    }
+                }
+                if (list.isEmpty()) Text("مفيش متصفحات ظاهرة", color = Muted)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("إلغاء", color = Muted) } },
+    )
+}
+
 // ---------- Settings ----------
 
 @Composable
@@ -524,7 +567,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
     }
 
     Column(
-        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).padding(horizontal = 16.dp),
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -556,6 +599,24 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
         }
+        val defaultPkg by Store.defaultBrowser.collectAsStateWithLifecycle()
+        var pickDefault by remember { mutableStateOf(false) }
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Card).padding(16.dp)) {
+            Text("المتصفح الافتراضي", fontWeight = FontWeight.Bold)
+            Text(
+                "كل المنصات هتفتح فيه، إلا اللي تختارلها متصفح تاني من ✎. " +
+                    "لو اخترت متصفح، اللينك هيفتح فيه حتى لو أبليكيشن المنصة متسطب.",
+                color = Muted, fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(10.dp))
+            Choice("افتح في", Browsers.label(ctx, defaultPkg) ?: "تلقائي (أبليكيشن المنصة أو متصفح الموبايل)") { pickDefault = true }
+        }
+        if (pickDefault) BrowserPicker(
+            current = defaultPkg,
+            firstOption = "تلقائي (أبليكيشن المنصة أو متصفح الموبايل)",
+            onPick = { Store.setDefaultBrowser(ctx, it); pickDefault = false },
+            onDismiss = { pickDefault = false },
+        )
         var watching by remember { mutableStateOf(Watcher.isEnabled(ctx)) }
         androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
             watching = Watcher.isEnabled(ctx)

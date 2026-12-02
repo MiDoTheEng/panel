@@ -1,0 +1,49 @@
+package com.midotheeng.panel
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.widget.Toast
+
+data class Browser(val pkg: String, val label: String)
+
+object Browsers {
+    /** Every installed app that can open a web link (Chrome, Firefox, Samsung Internet, Edge …). */
+    @Suppress("DEPRECATION")
+    fun installed(ctx: Context): List<Browser> {
+        val pm = ctx.packageManager
+        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
+        return pm.queryIntentActivities(probe, PackageManager.MATCH_ALL)
+            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+            .filter { it.first != ctx.packageName }
+            .distinctBy { it.first }
+            .map { Browser(it.first, it.second) }
+            .sortedBy { it.label.lowercase() }
+    }
+
+    fun label(ctx: Context, pkg: String): String? =
+        if (pkg.isBlank()) null
+        else runCatching {
+            val pm = ctx.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        }.getOrNull()
+
+    /** The browser this platform opens in: its own pick, else the default from Settings, else "" (system choice). */
+    fun forPlatform(pl: Platform) = pl.browser.ifBlank { Store.defaultBrowser.value }
+
+    fun open(ctx: Context, pl: Platform) {
+        Store.clearNew(ctx, pl.id)
+        val uri = Uri.parse(pl.url)
+        val pkg = forPlatform(pl)
+        fun go(p: String?): Boolean = runCatching {
+            val i = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (!p.isNullOrBlank()) i.setPackage(p)
+            ctx.startActivity(i)
+        }.isSuccess
+        // A picked browser that was uninstalled falls back to the system's choice.
+        if (!go(pkg) && !(pkg.isNotBlank() && go(null))) {
+            Toast.makeText(ctx, "مش قادر أفتح اللينك", Toast.LENGTH_SHORT).show()
+        }
+    }
+}

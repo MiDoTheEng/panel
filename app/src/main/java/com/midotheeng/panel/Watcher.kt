@@ -87,18 +87,13 @@ class Watcher : NotificationListenerService() {
     }
 }
 
-/** Invisible: clears the "new" mark and opens the platform's app or site, then closes. */
+/** Invisible: opens the platform (in its chosen browser) from the alert, then closes. */
 class OpenPlatform : android.app.Activity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         Store.load(this)
         val pl = intent.getStringExtra("id")?.let { Store.platform(it) }
-        if (pl != null) {
-            Store.clearNew(this, pl.id)
-            runCatching {
-                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(pl.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
-        }
+        if (pl != null) Browsers.open(this, pl)
         finish()
     }
 }

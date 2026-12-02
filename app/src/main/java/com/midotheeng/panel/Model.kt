@@ -29,6 +29,8 @@ data class Platform(
     val match: String = defaultMatch(name),
     /** When a new survey was last spotted (0 = nothing new). */
     val newAt: Long = 0,
+    /** Package of the browser to open it in ("" = the default from Settings). */
+    val browser: String = "",
 ) {
     val keywords: List<String> get() = match.split(',', '،').map { it.trim().lowercase() }.filter { it.length >= 3 }
 
@@ -40,6 +42,7 @@ data class Platform(
         put("id", id); put("name", name); put("url", url); put("unit", unit)
         put("perUsd", perUsd); put("min", minPayout); put("bal", balance)
         put("note", note); put("hidden", hidden); put("match", match); put("newAt", newAt)
+        put("browser", browser)
     }
 
     companion object {
@@ -50,6 +53,7 @@ data class Platform(
             note = o.optString("note"), hidden = o.optBoolean("hidden", false),
             match = o.optString("match", "").ifBlank { defaultMatch(o.getString("name")) },
             newAt = o.optLong("newAt", 0),
+            browser = o.optString("browser", ""),
         )
     }
 }
@@ -106,6 +110,9 @@ object Store {
     val entries: StateFlow<List<Entry>> = _entries
     private val _reminder = MutableStateFlow(Reminder())
     val reminder: StateFlow<Reminder> = _reminder
+    private val _defaultBrowser = MutableStateFlow("")
+    /** Browser package every platform opens in unless it has its own ("" = system choice / platform app). */
+    val defaultBrowser: StateFlow<String> = _defaultBrowser
     private var loaded = false
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -122,6 +129,7 @@ object Store {
             JSONArray(p.getString("entries", "[]")).let { a -> List(a.length()) { Entry.fromJson(a.getJSONObject(it)) } }
         }.getOrDefault(emptyList())
         _reminder.value = Reminder(p.getBoolean("rem", false), p.getInt("remH", 20), p.getInt("remM", 0))
+        _defaultBrowser.value = p.getString("browser", "") ?: ""
     }
 
     private fun savePlatforms(ctx: Context, list: List<Platform>) {
@@ -172,6 +180,11 @@ object Store {
 
     fun clearNew(ctx: Context, id: String) {
         platform(id)?.takeIf { it.newAt > 0 }?.let { upsert(ctx, it.copy(newAt = 0)) }
+    }
+
+    fun setDefaultBrowser(ctx: Context, pkg: String) {
+        _defaultBrowser.value = pkg
+        prefs(ctx).edit().putString("browser", pkg).apply()
     }
 
     fun setReminder(ctx: Context, r: Reminder) {
