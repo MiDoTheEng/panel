@@ -101,6 +101,21 @@ private fun parse(s: String): Double? {
     return t.toDoubleOrNull()
 }
 
+private fun openPlatform(ctx: Context, pl: Platform) {
+    Store.clearNew(ctx, pl.id)
+    open(ctx, pl.url)
+}
+
+private fun ago(t: Long): String {
+    val m = ((System.currentTimeMillis() - t) / 60_000).coerceAtLeast(0)
+    return when {
+        m < 1 -> "دلوقتي"
+        m < 60 -> "من $m د"
+        m < 60 * 24 -> "من ${m / 60} س"
+        else -> "من ${m / (60 * 24)} يوم"
+    }
+}
+
 private fun open(ctx: Context, url: String) {
     // App links send this to the platform's app when it's installed, otherwise the browser.
     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -181,7 +196,7 @@ private fun HomeScreen(
     val st = remember(entries, platforms) { stats(entries, platforms) }
     val balanceAed = visible.sumOf { it.aed(it.balance) ?: 0.0 }
     val unpriced = visible.count { it.perUsd <= 0 && it.balance > 0 }
-    val sorted = visible.sortedByDescending { it.ready }
+    val sorted = visible.sortedWith(compareByDescending<Platform> { it.ready }.thenByDescending { it.newAt })
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -215,7 +230,7 @@ private fun HomeScreen(
             }
         }
         items(sorted, key = { it.id }) { pl ->
-            PlatformCard(pl, onClick = { onOpen(pl) }, onOpenSite = { open(ctx, pl.url) }, onLog = { onLog(pl) })
+            PlatformCard(pl, onClick = { onOpen(pl) }, onOpenSite = { openPlatform(ctx, pl) }, onLog = { onLog(pl) })
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -226,7 +241,7 @@ private fun HomeScreen(
             }
         }
         if (showHidden) items(hidden, key = { it.id }) { pl ->
-            PlatformCard(pl, onClick = { onOpen(pl) }, onOpenSite = { open(ctx, pl.url) }, onLog = { onLog(pl) })
+            PlatformCard(pl, onClick = { onOpen(pl) }, onOpenSite = { openPlatform(ctx, pl) }, onLog = { onLog(pl) })
         }
     }
 }
@@ -251,6 +266,11 @@ private fun PlatformCard(pl: Platform, onClick: () -> Unit, onOpenSite: () -> Un
                 Text(pl.name, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 if (pl.note.isNotBlank()) Text(pl.note, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            if (pl.newAt > 0) Text(
+                "استبيان جديد • " + ago(pl.newAt), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(50)).background(Ember)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
             if (pl.ready) Text(
                 "جاهز للسحب", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clip(RoundedCornerShape(50)).background(Good).padding(horizontal = 10.dp, vertical = 4.dp),
@@ -331,7 +351,7 @@ private fun DetailScreen(
         if (pl.note.isNotBlank()) item { Text(pl.note, color = Muted, fontSize = 13.sp) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { open(ctx, pl.url) }, modifier = Modifier.weight(1f)) { Text("افتح", color = Ink) }
+                OutlinedButton(onClick = { openPlatform(ctx, pl) }, modifier = Modifier.weight(1f)) { Text("افتح", color = Ink) }
                 OutlinedButton(onClick = onCashout, modifier = Modifier.weight(1f), enabled = pl.balance > 0) {
                     Text("سحب", color = if (pl.balance > 0) Good else Muted)
                 }
@@ -428,6 +448,7 @@ private fun EditDialog(pl: Platform, isNew: Boolean, onDone: (deleted: Boolean) 
     var min by remember { mutableStateOf(if (pl.minPayout > 0) num(pl.minPayout).replace(",", "") else "") }
     var bal by remember { mutableStateOf(num(pl.balance).replace(",", "")) }
     var note by remember { mutableStateOf(pl.note) }
+    var match by remember { mutableStateOf(pl.match) }
     var hidden by remember { mutableStateOf(pl.hidden) }
     var sureDelete by remember { mutableStateOf(false) }
     val ok = name.isNotBlank() && unit.isNotBlank()
@@ -444,6 +465,7 @@ private fun EditDialog(pl: Platform, isNew: Boolean, onDone: (deleted: Boolean) 
                 Field("حد السحب ($unit)", min, KeyboardType.Decimal) { min = it }
                 Field("الرصيد الحالي ($unit)", bal, KeyboardType.Decimal) { bal = it }
                 Field("ملاحظة", note) { note = it }
+                Field("كلمات التعرّف على إشعاراتها (بفاصلة)", match) { match = it }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("اخفيها من الرئيسية", modifier = Modifier.weight(1f))
                     Switch(checked = hidden, onCheckedChange = { hidden = it })
@@ -460,6 +482,7 @@ private fun EditDialog(pl: Platform, isNew: Boolean, onDone: (deleted: Boolean) 
                         minPayout = parse(min)?.takeIf { it > 0 } ?: 0.0,
                         balance = parse(bal)?.coerceAtLeast(0.0) ?: pl.balance,
                         note = note.trim(), hidden = hidden,
+                        match = match.trim().ifBlank { defaultMatch(name) },
                     )
                 )
                 onDone(false)
@@ -533,9 +556,32 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
         }
+        var watching by remember { mutableStateOf(Watcher.isEnabled(ctx)) }
+        androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+            watching = Watcher.isEnabled(ctx)
+            onPauseOrDispose {}
+        }
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Card).padding(16.dp)) {
+            Text("إشعار الاستبيانات الجديدة", fontWeight = FontWeight.Bold)
+            Text(
+                "Panel بيلقط إشعارات أبليكيشنات المنصات وإيميلاتها (Gmail و Outlook …)، ويعلّم المنصة بـ \"استبيان جديد\". " +
+                    "ولو الدعوة جت على الإيميل، يبعتلك إشعار لو دوست عليه تفتح المنصة على طول.",
+                color = Muted, fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(10.dp))
+            if (watching) Text("شغال ✓", color = Good, fontWeight = FontWeight.Bold)
+            else Button(
+                onClick = {
+                    runCatching {
+                        ctx.startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Ink),
+            ) { Text("فعّله — اختار Panel واسمح") }
+        }
         Text(
-            "كل الأرقام متخزنة على الموبايل بس. الأبليكيشن مش بيشتغل في الخلفية خالص — " +
-                "إشعار \"جاهز للسحب\" بيطلع وقت ما تسجّل الاستبيان، والتذكير منبّه واحد في اليوم.",
+            "كل الأرقام متخزنة على الموبايل بس. مفيش أي حاجة بتلف في الخلفية ولا بتسحب نت — " +
+                "لقط الإشعارات Android بيصحّيه بس لما إشعار يوصل، والتذكير منبّه واحد في اليوم.",
             color = Muted, fontSize = 12.sp,
         )
     }

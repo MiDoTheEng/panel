@@ -25,7 +25,13 @@ data class Platform(
     val balance: Double = 0.0,
     val note: String = "",
     val hidden: Boolean = false,
+    /** Words that identify this platform in other apps' notifications (its app, or emails from it). */
+    val match: String = defaultMatch(name),
+    /** When a new survey was last spotted (0 = nothing new). */
+    val newAt: Long = 0,
 ) {
+    val keywords: List<String> get() = match.split(',', '،').map { it.trim().lowercase() }.filter { it.length >= 3 }
+
     fun aed(units: Double): Double? = if (perUsd > 0) units / perUsd * AED_PER_USD else null
     val ready get() = minPayout > 0 && balance >= minPayout
     val progress get() = if (minPayout > 0) (balance / minPayout).coerceIn(0.0, 1.0).toFloat() else 0f
@@ -33,7 +39,7 @@ data class Platform(
     fun toJson() = JSONObject().apply {
         put("id", id); put("name", name); put("url", url); put("unit", unit)
         put("perUsd", perUsd); put("min", minPayout); put("bal", balance)
-        put("note", note); put("hidden", hidden)
+        put("note", note); put("hidden", hidden); put("match", match); put("newAt", newAt)
     }
 
     companion object {
@@ -42,6 +48,8 @@ data class Platform(
             unit = o.optString("unit", "$"), perUsd = o.optDouble("perUsd", 1.0),
             minPayout = o.optDouble("min", 0.0), balance = o.optDouble("bal", 0.0),
             note = o.optString("note"), hidden = o.optBoolean("hidden", false),
+            match = o.optString("match", "").ifBlank { defaultMatch(o.getString("name")) },
+            newAt = o.optLong("newAt", 0),
         )
     }
 }
@@ -68,6 +76,11 @@ data class Entry(
     }
 }
 
+fun defaultMatch(name: String): String {
+    val n = name.trim().lowercase()
+    return if (n.isEmpty()) "" else listOf(n.replace(" ", ""), n).distinct().joinToString(", ")
+}
+
 data class Reminder(val enabled: Boolean = false, val hour: Int = 20, val minute: Int = 0)
 
 private fun defaults() = listOf(
@@ -78,7 +91,7 @@ private fun defaults() = listOf(
     Platform(name = "Toluna", url = "https://www.toluna.com/", unit = "نقطة", perUsd = 3000.0, minPayout = 30000.0,
         note = "30,000 نقطة ≈ 10$ كارت هدية؛ كاش PayPal حده أعلى"),
     Platform(name = "Ipsos iSay", url = "https://www.ipsosisay.com/", unit = "نقطة", perUsd = 0.0,
-        note = "حدد قيمة النقطة وحد السحب من صفحة المكافآت"),
+        note = "حدد قيمة النقطة وحد السحب من صفحة المكافآت", match = "ipsos, isay"),
     Platform(name = "Prime Opinion", url = "https://www.primeopinion.com/", unit = "$", perUsd = 1.0, minPayout = 5.0,
         note = "حد سحب قليل (≈ 18 درهم)"),
     Platform(name = "Surveytime", url = "https://surveytime.io/", unit = "$", perUsd = 1.0,
@@ -151,6 +164,14 @@ object Store {
             upsert(ctx, pl.copy(balance = (pl.balance + undo).coerceAtLeast(0.0)))
         }
         _entries.value = _entries.value.filterNot { it.id == e.id }.also { saveEntries(ctx, it) }
+    }
+
+    fun markNew(ctx: Context, id: String) {
+        platform(id)?.let { upsert(ctx, it.copy(newAt = System.currentTimeMillis())) }
+    }
+
+    fun clearNew(ctx: Context, id: String) {
+        platform(id)?.takeIf { it.newAt > 0 }?.let { upsert(ctx, it.copy(newAt = 0)) }
     }
 
     fun setReminder(ctx: Context, r: Reminder) {
