@@ -69,6 +69,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONArray
+import org.json.JSONObject
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.foundation.lazy.rememberLazyListState
+import kotlinx.coroutines.flow.MutableStateFlow
 import java.net.URLEncoder
 
 private val BInk = Color(0xFF16181D)
@@ -79,7 +89,7 @@ private val BMuted = Color(0xFF6E6A63)
 private val BLine = Color(0xFFE2DDD2)
 
 /** One open tab: its WebView plus the bits the UI shows. */
-class Tab(val web: WebView) {
+class Tab(val web: WebView, var pid: String? = null, var label: String = "") {
     var url by mutableStateOf(web.url ?: "")
     var title by mutableStateOf("")
     var progress by mutableIntStateOf(100)
@@ -114,13 +124,21 @@ class BrowserActivity : ComponentActivity() {
         Store.load(this)
         CookieManager.getInstance().setAcceptCookie(true)
 
-        val saved = prefs().getString("tabs", null)?.let { raw ->
-            runCatching { JSONArray(raw).let { a -> List(a.length()) { a.getString(it) } } }.getOrNull()
-        }.orEmpty().filter { it.startsWith("http") }
-        saved.forEach { addTab(it, select = false) }
+        // Tabs come back as you left them: [{u: url, p: platform id, l: label}]
+        prefs().getString("tabs", null)?.let { raw ->
+            runCatching {
+                val a = JSONArray(raw)
+                for (i in 0 until a.length()) {
+                    val o = a.optJSONObject(i)
+                    if (o != null) addTab(o.getString("u"), select = false, pid = o.optString("p").ifBlank { null }, label = o.optString("l"))
+                    else a.optString(i).takeIf { it.startsWith("http") }?.let { addTab(it, select = false) }
+                }
+            }
+        }
         current = prefs().getInt("current", 0).coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
         handle(intent)
         if (tabs.isEmpty()) addTab(HOME)
+        BrowserState.tabs.value = tabs.size
 
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = BInk, background = BPaper, surface = BBar)) {
@@ -134,12 +152,30 @@ class BrowserActivity : ComponentActivity() {
         handle(intent)
     }
 
-    /** Opens the link it was started with — reusing a tab already on the same site. */
+    /**
+     * Opens the link it was started with. A platform (or the email shortcut) always goes back to
+     * its own tab, page and all; a new one gets its tab right after the last platform tab.
+     */
     private fun handle(i: Intent?) {
-        val url = i?.dataString ?: i?.getStringExtra("url") ?: return
+        if (i == null) return
+        val url = i.dataString ?: i.getStringExtra("url") ?: return
+        val pid = i.getStringExtra("pid")
+        val label = i.getStringExtra("label").orEmpty()
+        if (pid != null) {
+            val mine = tabs.indexOfFirst { it.pid == pid }
+            if (mine >= 0) { tabs[mine].label = label.ifBlank { tabs[mine].label }; select(mine); return }
+            val after = tabs.indexOfLast { it.pid != null }
+            addTab(url, at = if (after >= 0) after + 1 else tabs.size, pid = pid, label = label)
+            return
+        }
         val host = Uri.parse(url).host?.removePrefix("www.")
         val same = tabs.indexOfFirst { host != null && Uri.parse(it.url).host?.removePrefix("www.") == host }
         if (same >= 0) select(same) else addTab(url)
+    }
+
+    /** Back to Panel's home, leaving every tab exactly where it is. */
+    private fun toPanel() {
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
     }
 
     private fun prefs() = getSharedPreferences("browser", Context.MODE_PRIVATE)
@@ -216,6 +252,7 @@ class BrowserActivity : ComponentActivity() {
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, msg: Message): Boolean {
                 val (w, t) = newWeb()
                 tabs.add(current + 1, t)
+                BrowserState.tabs.value = tabs.size
                 select(current + 1)
                 (msg.obj as WebView.WebViewTransport).webView = w
                 msg.sendToTarget()
@@ -248,7 +285,7 @@ class BrowserActivity : ComponentActivity() {
                     .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                     .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
                 getSystemService(DownloadManager::class.java).enqueue(req)
-                Toast.makeText(this, "بينزل: $name", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Downloading: $name", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
             }
@@ -260,12 +297,15 @@ class BrowserActivity : ComponentActivity() {
         t.canBack = t.web.canGoBack(); t.canForward = t.web.canGoForward()
     }
 
-    private fun addTab(url: String, select: Boolean = true) {
+    private fun addTab(url: String, select: Boolean = true, at: Int = tabs.size, pid: String? = null, label: String = "") {
         val (_, t) = newWeb()
-        tabs.add(t)
+        t.pid = pid; t.label = label
+        val idx = at.coerceIn(0, tabs.size)
+        tabs.add(idx, t)
         t.url = url
         t.web.loadUrl(url)
-        if (select) select(tabs.lastIndex) else t.web.onPause()
+        if (select) select(idx) else t.web.onPause()
+        BrowserState.tabs.value = tabs.size
     }
 
     private fun select(i: Int) {
@@ -277,6 +317,7 @@ class BrowserActivity : ComponentActivity() {
     private fun closeTab(i: Int) {
         if (i !in tabs.indices) return
         val t = tabs.removeAt(i)
+        BrowserState.tabs.value = tabs.size
         (t.web.parent as? ViewGroup)?.removeView(t.web)
         t.web.destroy()
         if (tabs.isEmpty()) { finish(); return }
@@ -299,7 +340,11 @@ class BrowserActivity : ComponentActivity() {
         tabs.firstOrNull()?.web?.pauseTimers() // timers are global to all WebViews
         CookieManager.getInstance().flush()
         prefs().edit()
-            .putString("tabs", JSONArray(tabs.map { it.url }.filter { it.startsWith("http") }).toString())
+            .putString("tabs", JSONArray().apply {
+                tabs.filter { it.url.startsWith("http") }.forEach { t ->
+                    put(JSONObject().put("u", t.url).put("p", t.pid ?: "").put("l", t.label))
+                }
+            }.toString())
             .putInt("current", current).apply()
     }
 
@@ -328,8 +373,7 @@ class BrowserActivity : ComponentActivity() {
                 fullView != null -> { fullCallback?.onCustomViewHidden(); fullView = null; fullCallback = null }
                 showTabs -> showTabs = false
                 tab.web.canGoBack() -> tab.web.goBack()
-                tabs.size > 1 -> closeTab(current)
-                else -> finish()
+                else -> toPanel()
             }
         }
 
@@ -350,7 +394,7 @@ class BrowserActivity : ComponentActivity() {
                     tab.web.loadUrl(toUrl(input))
                 }
                 IconButton(onClick = { if (tab.progress < 100) tab.web.stopLoading() else tab.web.reload() }) {
-                    Icon(if (tab.progress < 100) Icons.Filled.Close else Icons.Filled.Refresh, "تحديث", tint = BInk)
+                    Icon(if (tab.progress < 100) Icons.Filled.Close else Icons.Filled.Refresh, "Reload", tint = BInk)
                 }
             }
             if (tab.progress in 1..99) LinearProgressIndicator(
@@ -380,59 +424,61 @@ class BrowserActivity : ComponentActivity() {
             HorizontalDivider(color = BLine)
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { tab.web.goBack() }, enabled = tab.canBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "رجوع", tint = if (tab.canBack) BInk else BLine)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = if (tab.canBack) BInk else BLine)
                 }
                 IconButton(onClick = { tab.web.goForward() }, enabled = tab.canForward) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, "قدام", tint = if (tab.canForward) BInk else BLine)
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, "Forward", tint = if (tab.canForward) BInk else BLine)
                 }
-                IconButton(onClick = { finish() }) { Icon(Icons.Filled.Home, "Panel", tint = BInk) }
+                IconButton(onClick = { toPanel() }) { Icon(Icons.Filled.Home, "Panel", tint = BInk) }
                 // Tab counter
                 Box(
-                    Modifier.size(48.dp).clickable { showTabs = true },
+                    Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).clickable { showTabs = !showTabs },
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
-                        Modifier.size(24.dp).border(2.dp, BInk, RoundedCornerShape(6.dp)),
+                        Modifier.size(24.dp).clip(RoundedCornerShape(6.dp))
+                            .background(if (showTabs) BInk else Color.Transparent)
+                            .border(2.dp, BInk, RoundedCornerShape(6.dp)),
                         contentAlignment = Alignment.Center,
-                    ) { Text("${tabs.size}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BInk) }
+                    ) { Text("${tabs.size}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (showTabs) BBar else BInk) }
+                    if (showTabs) TabsPopup(onClose = { showTabs = false })
                 }
                 Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "المزيد", tint = BInk) }
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More", tint = BInk) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("تاب جديدة") }, onClick = { menu = false; addTab(HOME) })
+                        DropdownMenuItem(text = { Text("New tab") }, onClick = { menu = false; addTab(HOME) })
                         DropdownMenuItem(
-                            text = { Text("نسخة الكمبيوتر") },
+                            text = { Text("Desktop site") },
                             trailingIcon = { Checkbox(checked = tab.desktop, onCheckedChange = null) },
                             onClick = { menu = false; setDesktop(tab, !tab.desktop) },
                         )
-                        DropdownMenuItem(text = { Text("انسخ اللينك") }, onClick = {
+                        DropdownMenuItem(text = { Text("Copy link") }, onClick = {
                             menu = false
                             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("link", tab.url))
-                            Toast.makeText(this@BrowserActivity, "اتنسخ", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this@BrowserActivity, "Copied", Toast.LENGTH_SHORT).show()
                         })
-                        DropdownMenuItem(text = { Text("شارك") }, onClick = {
+                        DropdownMenuItem(text = { Text("Share") }, onClick = {
                             menu = false
                             startActivity(Intent.createChooser(
                                 Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, tab.url), null,
                             ))
                         })
-                        DropdownMenuItem(text = { Text("افتح في متصفح تاني") }, onClick = {
+                        DropdownMenuItem(text = { Text("Open in another browser") }, onClick = {
                             menu = false
                             runCatching {
                                 startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, Uri.parse(tab.url)), null))
                             }
                         })
-                        DropdownMenuItem(text = { Text("التنزيلات") }, onClick = {
+                        DropdownMenuItem(text = { Text("Downloads") }, onClick = {
                             menu = false
                             runCatching { startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) }
                         })
-                        DropdownMenuItem(text = { Text("قفل التاب") }, onClick = { menu = false; closeTab(current) })
+                        DropdownMenuItem(text = { Text("Close tab") }, onClick = { menu = false; closeTab(current) })
                     }
                 }
             }
         }
 
-        if (showTabs) TabsSheet(onClose = { showTabs = false })
     }
 
     @Composable
@@ -465,39 +511,59 @@ class BrowserActivity : ComponentActivity() {
         }
     }
 
+    /** The tab list: a card that rises from the tab button, not a dialog in the middle. */
     @Composable
-    private fun TabsSheet(onClose: () -> Unit) {
-        AlertDialog(
+    private fun TabsPopup(onClose: () -> Unit) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val margin = with(density) { 8.dp.roundToPx() }
+        val list = rememberLazyListState(initialFirstVisibleItemIndex = current.coerceAtLeast(0))
+        Popup(
+            popupPositionProvider = remember { AboveAnchor(margin) },
             onDismissRequest = onClose,
-            title = { Text("التابات (${tabs.size})") },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            properties = PopupProperties(focusable = true),
+        ) {
+            Column(
+                Modifier.width(300.dp).shadow(18.dp, RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(20.dp)).background(BBar).padding(10.dp),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(start = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Tabs (${tabs.size})", fontWeight = FontWeight.Bold, color = BInk, modifier = Modifier.weight(1f))
+                    Row(
+                        Modifier.clip(RoundedCornerShape(50)).background(BInk).clickable { addTab(HOME); onClose() }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Add, null, tint = BBar, modifier = Modifier.size(16.dp))
+                        Text(" New tab", color = BBar, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                LazyColumn(state = list, modifier = Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     itemsIndexed(tabs, key = { _, t -> t.hashCode() }) { i, t ->
+                        val on = i == current
                         Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                .background(if (i == current) BPaper else Color.Transparent)
-                                .border(1.dp, if (i == current) BInk else BLine, RoundedCornerShape(12.dp))
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                .background(if (on) BPaper else Color.Transparent)
+                                .border(1.dp, if (on) BInk else BLine, RoundedCornerShape(14.dp))
                                 .clickable { select(i); onClose() }.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            if (t.pid != null) Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(BEmber))
+                            if (t.pid != null) Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(t.title.ifBlank { shortUrl(t.url) }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    t.label.ifBlank { t.title.ifBlank { shortUrl(t.url) } },
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, color = BInk,
+                                )
                                 Text(shortUrl(t.url), maxLines = 1, overflow = TextOverflow.Ellipsis, color = BMuted, fontSize = 12.sp)
                             }
                             IconButton(onClick = { closeTab(i); if (tabs.isEmpty()) onClose() }) {
-                                Icon(Icons.Filled.Close, "قفل", tint = BMuted)
+                                Icon(Icons.Filled.Close, "Close", tint = BMuted)
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { addTab(HOME); onClose() }) {
-                    Icon(Icons.Filled.Add, null, tint = BInk); Text(" تاب جديدة", color = BInk)
-                }
-            },
-            dismissButton = { TextButton(onClick = onClose) { Text("رجوع", color = BMuted) } },
-        )
+            }
+        }
     }
 
     companion object {
@@ -519,11 +585,37 @@ class BrowserActivity : ComponentActivity() {
             return "https://www.google.com/search?q=" + URLEncoder.encode(t, "UTF-8")
         }
 
-        fun start(ctx: Context, url: String) {
-            ctx.startActivity(
-                Intent(ctx, BrowserActivity::class.java).putExtra("url", url)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            )
+        /** Opens [url] (in its own tab when [pid] is given), or just brings the browser back when url is null. */
+        fun start(ctx: Context, url: String?, pid: String? = null, label: String = "") {
+            val i = Intent(ctx, BrowserActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            if (ctx !is android.app.Activity) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (url != null) i.putExtra("url", url)
+            if (pid != null) i.putExtra("pid", pid)
+            if (label.isNotBlank()) i.putExtra("label", label)
+            ctx.startActivity(i)
         }
+
+        /** Tabs left open last time (for Panel's home shortcut before the browser is opened). */
+        fun savedCount(ctx: Context): Int = runCatching {
+            JSONArray(ctx.getSharedPreferences("browser", Context.MODE_PRIVATE).getString("tabs", "[]")).length()
+        }.getOrDefault(0)
+    }
+}
+
+/** Live tab count, shown on Panel's home. */
+object BrowserState {
+    val tabs = MutableStateFlow(-1)
+}
+
+/** Places the tab list just above its button, right edges lined up, kept inside the screen. */
+private class AboveAnchor(private val margin: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize,
+    ): IntOffset {
+        val x = (anchorBounds.right - popupContentSize.width)
+            .coerceAtMost(windowSize.width - popupContentSize.width - margin).coerceAtLeast(margin)
+        val y = (anchorBounds.top - popupContentSize.height - margin).coerceAtLeast(margin)
+        return IntOffset(x, y)
     }
 }

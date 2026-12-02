@@ -28,6 +28,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -72,7 +74,7 @@ class MainActivity : ComponentActivity() {
         Store.load(this)
         setContent {
             MaterialTheme(colorScheme = scheme) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { App() }
+                App()
             }
         }
     }
@@ -87,7 +89,7 @@ private fun num(x: Double): String {
 }
 
 private fun money(pl: Platform, x: Double) = if (pl.unit == "$") "$" + num(x) else "${num(x)} ${pl.unit}"
-private fun aedText(x: Double) = "${num(x)} درهم"
+private fun aedText(x: Double) = "AED ${num(x)}"
 
 /** Accepts Arabic digits and commas from any keyboard. */
 private fun parse(s: String): Double? {
@@ -105,10 +107,10 @@ private fun parse(s: String): Double? {
 private fun ago(t: Long): String {
     val m = ((System.currentTimeMillis() - t) / 60_000).coerceAtLeast(0)
     return when {
-        m < 1 -> "دلوقتي"
-        m < 60 -> "من $m د"
-        m < 60 * 24 -> "من ${m / 60} س"
-        else -> "من ${m / (60 * 24)} يوم"
+        m < 1 -> "just now"
+        m < 60 -> "${m}m ago"
+        m < 60 * 24 -> "${m / 60}h ago"
+        else -> "${m / (60 * 24)}d ago"
     }
 }
 
@@ -198,41 +200,113 @@ private fun HomeScreen(
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Panel", fontSize = 28.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
-                IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "الإعدادات", tint = Ink) }
+                IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Settings", tint = Ink) }
             }
         }
         item {
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Ink).padding(20.dp),
             ) {
-                Text("رصيدك في كل المنصات", color = Paper.copy(alpha = 0.7f), fontSize = 13.sp)
+                Text("Balance across all platforms", color = Paper.copy(alpha = 0.7f), fontSize = 13.sp)
                 Text("≈ " + aedText(balanceAed), color = Paper, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                 if (unpriced > 0) Text(
-                    "$unpriced منصة مش محسوبة لحد ما تحدد قيمة النقطة",
+                    "$unpriced platform(s) not counted until you set the point value",
                     color = Ember, fontSize = 12.sp,
                 )
                 Spacer(Modifier.height(16.dp))
                 Row {
-                    Figure("آخر 7 أيام", aedText(st.week), Modifier.weight(1f))
-                    Figure("الشهر ده", aedText(st.month), Modifier.weight(1f))
-                    Figure("في الساعة", st.perHour?.let { aedText(it) } ?: "—", Modifier.weight(1f))
+                    Figure("Last 7 days", aedText(st.week), Modifier.weight(1f))
+                    Figure("This month", aedText(st.month), Modifier.weight(1f))
+                    Figure("Per hour", st.perHour?.let { aedText(it) } ?: "—", Modifier.weight(1f))
                 }
             }
         }
+        item { Shortcuts() }
         item { BrowserButton() }
         items(sorted, key = { it.id }) { pl ->
             PlatformCard(pl, onClick = { onOpen(pl) }, onOpenSite = { Browsers.open(ctx, pl) }, onLog = { onLog(pl) })
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onAdd) { Text("+ منصة جديدة", color = Ink) }
+                TextButton(onClick = onAdd) { Text("+ New platform", color = Ink) }
                 if (hidden.isNotEmpty()) TextButton(onClick = { showHidden = !showHidden }) {
-                    Text(if (showHidden) "اخفي المخفية" else "المخفية (${hidden.size})", color = Muted)
+                    Text(if (showHidden) "Hide hidden" else "Hidden (${hidden.size})", color = Muted)
                 }
             }
         }
         if (showHidden) items(hidden, key = { it.id }) { pl ->
             PlatformCard(pl, onClick = { onOpen(pl) }, onOpenSite = { Browsers.open(ctx, pl) }, onLog = { onLog(pl) })
+        }
+    }
+}
+
+/** Top of home: your inbox (where invites land) and the browser with its tabs as you left them. */
+@Composable
+private fun Shortcuts() {
+    val ctx = LocalContext.current
+    val email by Store.email.collectAsStateWithLifecycle()
+    val live by BrowserState.tabs.collectAsStateWithLifecycle()
+    val tabs = if (live >= 0) live else remember { BrowserActivity.savedCount(ctx) }
+    var editing by remember { mutableStateOf(false) }
+
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Tile(
+            icon = Icons.Filled.Email, title = "Email",
+            sub = email.ifBlank { "Add your email" },
+            modifier = Modifier.weight(1.4f),
+            onClick = { if (email.isBlank()) editing = true else Browsers.openEmail(ctx, email) },
+            onEdit = if (email.isBlank()) null else ({ editing = true }),
+        )
+        Tile(
+            icon = Icons.Filled.Search, title = "Browser",
+            sub = if (tabs > 0) "$tabs tab" + (if (tabs == 1) "" else "s") + " open" else "Open",
+            modifier = Modifier.weight(1f),
+            onClick = { BrowserActivity.start(ctx, if (tabs > 0) null else BrowserActivity.HOME) },
+        )
+    }
+
+    if (editing) {
+        var v by remember { mutableStateOf(email) }
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("Email shortcut") },
+            text = {
+                OutlinedTextField(
+                    value = v, onValueChange = { v = it }, singleLine = true,
+                    label = { Text("Email address or webmail link") },
+                    supportingText = { Text("Gmail, Outlook, Yahoo, iCloud and Proton open their inbox") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    Store.setEmail(ctx, v); editing = false
+                    if (v.isNotBlank()) Browsers.openEmail(ctx, v.trim())
+                }) { Text("Save & open", color = Ink) }
+            },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel", color = Muted) } },
+        )
+    }
+}
+
+@Composable
+private fun Tile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String,
+    modifier: Modifier, onClick: () -> Unit, onEdit: (() -> Unit)? = null,
+) {
+    Row(
+        modifier.clip(RoundedCornerShape(18.dp)).background(Ember).clickable(onClick = onClick)
+            .padding(start = 14.dp, end = if (onEdit != null) 2.dp else 14.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(26.dp))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(sub, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (onEdit != null) IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
+            Icon(Icons.Filled.Edit, "Change email", tint = Color.White, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -253,11 +327,11 @@ private fun BrowserButton() {
         Icon(Icons.Filled.Add, null, tint = Ember)
         Spacer(Modifier.width(10.dp))
         Text("Choose browser", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        Text(name ?: "تلقائي", color = Muted, fontSize = 13.sp)
+        Text(name ?: "Automatic", color = Muted, fontSize = 13.sp)
     }
     if (picking) BrowserPicker(
         current = pkg,
-        firstOption = "تلقائي (أبليكيشن المنصة أو متصفح الموبايل)",
+        firstOption = "Automatic (platform app or phone browser)",
         onPick = { Store.setDefaultBrowser(ctx, it); picking = false },
         onDismiss = { picking = false },
     )
@@ -284,12 +358,12 @@ private fun PlatformCard(pl: Platform, onClick: () -> Unit, onOpenSite: () -> Un
                 if (pl.note.isNotBlank()) Text(pl.note, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (pl.newAt > 0) Text(
-                "استبيان جديد • " + ago(pl.newAt), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                "New survey • " + ago(pl.newAt), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(50)).background(Ember)
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             )
             if (pl.ready) Text(
-                "جاهز للسحب", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                "Ready to cash out", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clip(RoundedCornerShape(50)).background(Good).padding(horizontal = 10.dp, vertical = 4.dp),
             )
         }
@@ -297,7 +371,7 @@ private fun PlatformCard(pl: Platform, onClick: () -> Unit, onOpenSite: () -> Un
         Row(verticalAlignment = Alignment.Bottom) {
             Text(money(pl, pl.balance), fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(8.dp))
-            Text(pl.aed(pl.balance)?.let { "≈ " + aedText(it) } ?: "حدد قيمة ${pl.unit}", color = Muted, fontSize = 13.sp)
+            Text(pl.aed(pl.balance)?.let { "≈ " + aedText(it) } ?: "Set ${pl.unit} value", color = Muted, fontSize = 13.sp)
         }
         Spacer(Modifier.height(8.dp))
         if (pl.minPayout > 0) {
@@ -307,16 +381,16 @@ private fun PlatformCard(pl: Platform, onClick: () -> Unit, onOpenSite: () -> Un
                 color = if (pl.ready) Good else Ember, trackColor = Line,
             )
             Text(
-                if (pl.ready) "عدّيت حد السحب (${money(pl, pl.minPayout)})"
-                else "فاضلك ${money(pl, pl.minPayout - pl.balance)} على السحب",
+                if (pl.ready) "Past the payout line (${money(pl, pl.minPayout)})"
+                else "${money(pl, pl.minPayout - pl.balance)} to go until payout",
                 color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
             )
-        } else Text("حدد حد السحب من ✎ عشان تتابعه", color = Muted, fontSize = 12.sp)
+        } else Text("Set the payout minimum with ✎ to track it", color = Muted, fontSize = 12.sp)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onOpenSite, modifier = Modifier.weight(1f)) { Text("افتح", color = Ink) }
+            OutlinedButton(onClick = onOpenSite, modifier = Modifier.weight(1f)) { Text("Open", color = Ink) }
             Button(onClick = onLog, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Ink)) {
-                Text("+ استبيان")
+                Text("+ Survey")
             }
         }
     }
@@ -345,40 +419,40 @@ private fun DetailScreen(
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "رجوع", tint = Ink) }
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Ink) }
                 Text(pl.name, fontSize = 24.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
-                IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, "تعديل", tint = Ink) }
+                IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, "Edit", tint = Ink) }
             }
         }
         item {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Ink).padding(20.dp)) {
-                Text("الرصيد", color = Paper.copy(alpha = 0.7f), fontSize = 13.sp)
+                Text("Balance", color = Paper.copy(alpha = 0.7f), fontSize = 13.sp)
                 Text(money(pl, pl.balance), color = Paper, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                 pl.aed(pl.balance)?.let { Text("≈ " + aedText(it), color = Paper.copy(alpha = 0.8f)) }
                 Spacer(Modifier.height(16.dp))
                 Row {
-                    Figure("كسبت", money(pl, earnedUnits), Modifier.weight(1f))
-                    Figure("سحبت", money(pl, paidUnits), Modifier.weight(1f))
-                    Figure("في الساعة", st.perHour?.let { aedText(it) } ?: "—", Modifier.weight(1f))
+                    Figure("Earned", money(pl, earnedUnits), Modifier.weight(1f))
+                    Figure("Cashed out", money(pl, paidUnits), Modifier.weight(1f))
+                    Figure("Per hour", st.perHour?.let { aedText(it) } ?: "—", Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("${st.count} استبيان • ${st.minutes / 60} س ${st.minutes % 60} د", color = Paper.copy(alpha = 0.6f), fontSize = 12.sp)
+                Text("${st.count} surveys • ${st.minutes / 60}h ${st.minutes % 60}m", color = Paper.copy(alpha = 0.6f), fontSize = 12.sp)
             }
         }
         if (pl.note.isNotBlank()) item { Text(pl.note, color = Muted, fontSize = 13.sp) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { Browsers.open(ctx, pl) }, modifier = Modifier.weight(1f)) { Text("افتح", color = Ink) }
+                OutlinedButton(onClick = { Browsers.open(ctx, pl) }, modifier = Modifier.weight(1f)) { Text("Open", color = Ink) }
                 OutlinedButton(onClick = onCashout, modifier = Modifier.weight(1f), enabled = pl.balance > 0) {
-                    Text("سحب", color = if (pl.balance > 0) Good else Muted)
+                    Text("Cash out", color = if (pl.balance > 0) Good else Muted)
                 }
                 Button(onClick = onLog, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Ink)) {
-                    Text("+ استبيان")
+                    Text("+ Survey")
                 }
             }
         }
-        item { Text("السجل", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
-        if (mine.isEmpty()) item { Text("لسه مفيش حاجة متسجلة", color = Muted) }
+        item { Text("History", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
+        if (mine.isEmpty()) item { Text("Nothing logged yet", color = Muted) }
         items(mine, key = { it.id }) { e ->
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card).padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
@@ -391,14 +465,14 @@ private fun DetailScreen(
                     )
                     Text(
                         dateFmt.format(Date(e.time)) + when {
-                            e.cashout -> "  • سحب"
-                            e.minutes > 0 -> "  • ${e.minutes} دقيقة"
+                            e.cashout -> "  • cash-out"
+                            e.minutes > 0 -> "  • ${e.minutes} min"
                             else -> ""
                         },
                         color = Muted, fontSize = 12.sp,
                     )
                 }
-                IconButton(onClick = { confirm = e }) { Icon(Icons.Filled.Close, "امسح", tint = Muted) }
+                IconButton(onClick = { confirm = e }) { Icon(Icons.Filled.Close, "Delete", tint = Muted) }
             }
         }
     }
@@ -406,10 +480,10 @@ private fun DetailScreen(
     confirm?.let { e ->
         AlertDialog(
             onDismissRequest = { confirm = null },
-            title = { Text("تمسح التسجيل ده؟") },
-            text = { Text("الرصيد هيرجع زي ما كان قبله.") },
-            confirmButton = { TextButton(onClick = { Store.deleteEntry(ctx, e); confirm = null }) { Text("امسح", color = Ember) } },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("لأ", color = Ink) } },
+            title = { Text("Delete this entry?") },
+            text = { Text("The balance goes back to what it was before it.") },
+            confirmButton = { TextButton(onClick = { Store.deleteEntry(ctx, e); confirm = null }) { Text("Delete", color = Ember) } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel", color = Ink) } },
         )
     }
 }
@@ -426,20 +500,20 @@ private fun LogDialog(pl: Platform, cashout: Boolean, onDone: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDone,
-        title = { Text(if (cashout) "سحب من ${pl.name}" else "استبيان على ${pl.name}") },
+        title = { Text(if (cashout) "Cash out from ${pl.name}" else "Survey on ${pl.name}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = amount, onValueChange = { amount = it }, singleLine = true,
-                    label = { Text(if (cashout) "سحبت كام (${pl.unit})" else "كسبت كام (${pl.unit})") },
+                    label = { Text(if (cashout) "Amount cashed out (${pl.unit})" else "Amount earned (${pl.unit})") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     supportingText = { a?.let { pl.aed(it) }?.let { Text("≈ " + aedText(it)) } },
                 )
                 if (!cashout) OutlinedTextField(
                     value = minutes, onValueChange = { minutes = it.filter { c -> c.isDigit() } }, singleLine = true,
-                    label = { Text("خد كام دقيقة (اختياري)") },
+                    label = { Text("Minutes taken (optional)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    supportingText = { Text("عشان يحسبلك كسبك في الساعة") },
+                    supportingText = { Text("Used for your hourly rate") },
                 )
             }
         },
@@ -449,9 +523,9 @@ private fun LogDialog(pl: Platform, cashout: Boolean, onDone: () -> Unit) {
                 val reached = Store.add(ctx, Entry(platformId = pl.id, amount = a!!, minutes = mins, cashout = cashout))
                 if (reached) Store.platform(pl.id)?.let { Remind.payoutReady(ctx, it) }
                 onDone()
-            }) { Text("سجّل", color = if (ok) Ink else Muted) }
+            }) { Text("Save", color = if (ok) Ink else Muted) }
         },
-        dismissButton = { TextButton(onClick = onDone) { Text("إلغاء", color = Muted) } },
+        dismissButton = { TextButton(onClick = onDone) { Text("Cancel", color = Muted) } },
     )
 }
 
@@ -475,27 +549,27 @@ private fun EditDialog(pl: Platform, isNew: Boolean, onDone: (deleted: Boolean) 
 
     AlertDialog(
         onDismissRequest = { onDone(false) },
-        title = { Text(if (isNew) "منصة جديدة" else "تعديل ${pl.name}") },
+        title = { Text(if (isNew) "New platform" else "Edit ${pl.name}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Field("الاسم", name) { name = it }
-                Field("اللينك", url, KeyboardType.Uri) { url = it }
-                Field("الوحدة (\$ أو نقطة …)", unit) { unit = it }
-                Field("كام $unit = 1 دولار (فاضي لو مش عارف)", rate, KeyboardType.Decimal) { rate = it }
-                Field("حد السحب ($unit)", min, KeyboardType.Decimal) { min = it }
-                Field("الرصيد الحالي ($unit)", bal, KeyboardType.Decimal) { bal = it }
-                Field("ملاحظة", note) { note = it }
-                Field("كلمات التعرّف على إشعاراتها (بفاصلة)", match) { match = it }
+                Field("Name", name) { name = it }
+                Field("Link", url, KeyboardType.Uri) { url = it }
+                Field("Unit (\$, pts …)", unit) { unit = it }
+                Field("$unit per 1 USD (blank if unknown)", rate, KeyboardType.Decimal) { rate = it }
+                Field("Payout minimum ($unit)", min, KeyboardType.Decimal) { min = it }
+                Field("Current balance ($unit)", bal, KeyboardType.Decimal) { bal = it }
+                Field("Note", note) { note = it }
+                Field("Notification keywords (comma-separated)", match) { match = it }
                 Choice(
-                    "المتصفح",
+                    "Browser",
                     Browsers.label(ctx, browser)
-                        ?: ("زي الإعدادات" + (Browsers.label(ctx, defaultPkg)?.let { " ($it)" } ?: "")),
+                        ?: ("Same as default" + (Browsers.label(ctx, defaultPkg)?.let { " ($it)" } ?: "")),
                 ) { picking = true }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("اخفيها من الرئيسية", modifier = Modifier.weight(1f))
+                    Text("Hide from home", modifier = Modifier.weight(1f))
                     Switch(checked = hidden, onCheckedChange = { hidden = it })
                 }
-                if (!isNew) TextButton(onClick = { sureDelete = true }) { Text("امسح المنصة وسجلها", color = Ember) }
+                if (!isNew) TextButton(onClick = { sureDelete = true }) { Text("Delete platform and its history", color = Ember) }
             }
         },
         confirmButton = {
@@ -512,26 +586,26 @@ private fun EditDialog(pl: Platform, isNew: Boolean, onDone: (deleted: Boolean) 
                     )
                 )
                 onDone(false)
-            }) { Text("حفظ", color = if (ok) Ink else Muted) }
+            }) { Text("Save", color = if (ok) Ink else Muted) }
         },
-        dismissButton = { TextButton(onClick = { onDone(false) }) { Text("إلغاء", color = Muted) } },
+        dismissButton = { TextButton(onClick = { onDone(false) }) { Text("Cancel", color = Muted) } },
     )
 
     if (picking) BrowserPicker(
         current = browser,
-        firstOption = "زي الإعدادات",
+        firstOption = "Same as default",
         onPick = { browser = it; picking = false },
         onDismiss = { picking = false },
     )
 
     if (sureDelete) AlertDialog(
         onDismissRequest = { sureDelete = false },
-        title = { Text("تمسح ${pl.name}؟") },
-        text = { Text("المنصة وكل السجل بتاعها هيتمسحوا.") },
+        title = { Text("Delete ${pl.name}?") },
+        text = { Text("The platform and all its history will be deleted.") },
         confirmButton = {
-            TextButton(onClick = { Store.deletePlatform(ctx, pl.id); sureDelete = false; onDone(true) }) { Text("امسح", color = Ember) }
+            TextButton(onClick = { Store.deletePlatform(ctx, pl.id); sureDelete = false; onDone(true) }) { Text("Delete", color = Ember) }
         },
-        dismissButton = { TextButton(onClick = { sureDelete = false }) { Text("لأ", color = Ink) } },
+        dismissButton = { TextButton(onClick = { sureDelete = false }) { Text("Cancel", color = Ink) } },
     )
 }
 
@@ -561,10 +635,10 @@ private fun BrowserPicker(current: String, firstOption: String, onPick: (String)
     val list = remember { Browsers.installed(ctx) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("افتح في") },
+        title = { Text("Open in") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                (listOf(Browser("", firstOption), Browser(Browsers.BUILTIN, "متصفح Panel (جوه الأبليكيشن)")) + list).forEach { b ->
+                (listOf(Browser("", firstOption), Browser(Browsers.BUILTIN, "Panel browser (built in)")) + list).forEach { b ->
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onPick(b.pkg) }
                             .padding(vertical = 4.dp),
@@ -574,10 +648,10 @@ private fun BrowserPicker(current: String, firstOption: String, onPick: (String)
                         Text(b.label, fontSize = 16.sp)
                     }
                 }
-                if (list.isEmpty()) Text("مفيش متصفحات ظاهرة", color = Muted)
+                if (list.isEmpty()) Text("No browsers found", color = Muted)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("إلغاء", color = Muted) } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Muted) } },
     )
 }
 
@@ -599,14 +673,14 @@ private fun SettingsScreen(onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "رجوع", tint = Ink) }
-            Text("الإعدادات", fontSize = 24.sp, fontWeight = FontWeight.Black)
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Ink) }
+            Text("Settings", fontSize = 24.sp, fontWeight = FontWeight.Black)
         }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Card).padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("تذكير يومي", fontWeight = FontWeight.Bold)
-                    Text("إشعار واحد في اليوم يفكرك تعدي على المنصات", color = Muted, fontSize = 12.sp)
+                    Text("Daily reminder", fontWeight = FontWeight.Bold)
+                    Text("One notification a day to check your platforms", color = Muted, fontSize = 12.sp)
                 }
                 Switch(checked = r.enabled, onCheckedChange = {
                     if (it && Build.VERSION.SDK_INT >= 33) perm.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -630,18 +704,18 @@ private fun SettingsScreen(onBack: () -> Unit) {
         val defaultPkg by Store.defaultBrowser.collectAsStateWithLifecycle()
         var pickDefault by remember { mutableStateOf(false) }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Card).padding(16.dp)) {
-            Text("المتصفح الافتراضي", fontWeight = FontWeight.Bold)
+            Text("Default browser", fontWeight = FontWeight.Bold)
             Text(
-                "كل المنصات هتفتح فيه، إلا اللي تختارلها متصفح تاني من ✎. " +
-                    "لو اخترت متصفح، اللينك هيفتح فيه حتى لو أبليكيشن المنصة متسطب.",
+                "Every platform opens here unless you pick another browser for it with ✎. " +
+                    "With a browser picked, links open there even if the platform's app is installed.",
                 color = Muted, fontSize = 12.sp,
             )
             Spacer(Modifier.height(10.dp))
-            Choice("افتح في", Browsers.label(ctx, defaultPkg) ?: "تلقائي (أبليكيشن المنصة أو متصفح الموبايل)") { pickDefault = true }
+            Choice("Open in", Browsers.label(ctx, defaultPkg) ?: "Automatic (platform app or phone browser)") { pickDefault = true }
         }
         if (pickDefault) BrowserPicker(
             current = defaultPkg,
-            firstOption = "تلقائي (أبليكيشن المنصة أو متصفح الموبايل)",
+            firstOption = "Automatic (platform app or phone browser)",
             onPick = { Store.setDefaultBrowser(ctx, it); pickDefault = false },
             onDismiss = { pickDefault = false },
         )
@@ -651,14 +725,14 @@ private fun SettingsScreen(onBack: () -> Unit) {
             onPauseOrDispose {}
         }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Card).padding(16.dp)) {
-            Text("إشعار الاستبيانات الجديدة", fontWeight = FontWeight.Bold)
+            Text("New survey alerts", fontWeight = FontWeight.Bold)
             Text(
-                "Panel بيلقط إشعارات أبليكيشنات المنصات وإيميلاتها (Gmail و Outlook …)، ويعلّم المنصة بـ \"استبيان جديد\". " +
-                    "ولو الدعوة جت على الإيميل، يبعتلك إشعار لو دوست عليه تفتح المنصة على طول.",
+                "Panel watches notifications from the platforms' apps and their emails (Gmail, Outlook …) and marks the platform \"New survey\". " +
+                    "When an invite arrives by email, you get an alert that opens the platform straight away.",
                 color = Muted, fontSize = 12.sp,
             )
             Spacer(Modifier.height(10.dp))
-            if (watching) Text("شغال ✓", color = Good, fontWeight = FontWeight.Bold)
+            if (watching) Text("On ✓", color = Good, fontWeight = FontWeight.Bold)
             else Button(
                 onClick = {
                     runCatching {
@@ -666,11 +740,11 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Ink),
-            ) { Text("فعّله — اختار Panel واسمح") }
+            ) { Text("Turn on — choose Panel and allow") }
         }
         Text(
-            "كل الأرقام متخزنة على الموبايل بس. مفيش أي حاجة بتلف في الخلفية ولا بتسحب نت — " +
-                "لقط الإشعارات Android بيصحّيه بس لما إشعار يوصل، والتذكير منبّه واحد في اليوم.",
+            "Everything is stored on this phone only. Nothing runs in the background or uses data — " +
+                "Android wakes the alert watcher only when a notification arrives, and the reminder is one alarm a day.",
             color = Muted, fontSize = 12.sp,
         )
     }

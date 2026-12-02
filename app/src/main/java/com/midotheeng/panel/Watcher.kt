@@ -69,7 +69,7 @@ class Watcher : NotificationListenerService() {
 
         private fun alert(ctx: Context, pl: Platform) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "استبيان جديد", NotificationManager.IMPORTANCE_HIGH))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "New survey", NotificationManager.IMPORTANCE_HIGH))
             val open = PendingIntent.getActivity(
                 ctx, pl.id.hashCode(),
                 Intent(ctx, OpenPlatform::class.java).putExtra("id", pl.id)
@@ -78,8 +78,8 @@ class Watcher : NotificationListenerService() {
             )
             val b = NotificationCompat.Builder(ctx, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notif)
-                .setContentTitle("استبيان جديد على ${pl.name}")
-                .setContentText("اضغط تفتح ${pl.name} على طول — الاستبيانات بتخلص بسرعة")
+                .setContentTitle("New survey on ${pl.name}")
+                .setContentText("Tap to open ${pl.name} — surveys fill up fast")
                 .setContentIntent(open)
                 .setAutoCancel(true)
             runCatching { NotificationManagerCompat.from(ctx).notify(1000 + (pl.id.hashCode() and 0xFFFF), b.build()) }

@@ -89,17 +89,17 @@ data class Reminder(val enabled: Boolean = false, val hour: Int = 20, val minute
 
 private fun defaults() = listOf(
     Platform(name = "Prolific", url = "https://app.prolific.com/", unit = "$", perUsd = 1.0,
-        note = "دراسات أكاديمية بأجر واضح قبل ما تبدأ — الأعلى دفعاً"),
-    Platform(name = "YouGov", url = "https://mena.yougov.com/", unit = "نقطة", perUsd = 0.0,
-        note = "حد السحب وقيمة النقطة بتبانوا جوه أكاونتك"),
-    Platform(name = "Toluna", url = "https://www.toluna.com/", unit = "نقطة", perUsd = 3000.0, minPayout = 30000.0,
-        note = "30,000 نقطة ≈ 10$ كارت هدية؛ كاش PayPal حده أعلى"),
-    Platform(name = "Ipsos iSay", url = "https://www.ipsosisay.com/", unit = "نقطة", perUsd = 0.0,
-        note = "حدد قيمة النقطة وحد السحب من صفحة المكافآت", match = "ipsos, isay"),
+        note = "Academic studies, pay shown upfront — best paying"),
+    Platform(name = "YouGov", url = "https://mena.yougov.com/", unit = "pts", perUsd = 0.0,
+        note = "Payout minimum and point value are in your account"),
+    Platform(name = "Toluna", url = "https://www.toluna.com/", unit = "pts", perUsd = 3000.0, minPayout = 30000.0,
+        note = "30,000 pts ≈ \$10 gift card; PayPal cash needs more"),
+    Platform(name = "Ipsos iSay", url = "https://www.ipsosisay.com/", unit = "pts", perUsd = 0.0,
+        note = "Set point value and payout minimum from the rewards page", match = "ipsos, isay"),
     Platform(name = "Prime Opinion", url = "https://www.primeopinion.com/", unit = "$", perUsd = 1.0, minPayout = 5.0,
-        note = "حد سحب قليل (≈ 18 درهم)"),
+        note = "Low payout minimum (≈ AED 18)"),
     Platform(name = "Surveytime", url = "https://surveytime.io/", unit = "$", perUsd = 1.0,
-        note = "بيدفع على PayPal على طول"),
+        note = "Pays to PayPal instantly"),
 )
 
 object Store {
@@ -113,6 +113,9 @@ object Store {
     private val _defaultBrowser = MutableStateFlow("")
     /** Browser package every platform opens in unless it has its own ("" = system choice / platform app). */
     val defaultBrowser: StateFlow<String> = _defaultBrowser
+    private val _email = MutableStateFlow("")
+    /** Address (or webmail link) for the email shortcut at the top of home. */
+    val email: StateFlow<String> = _email
     private var loaded = false
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -130,6 +133,21 @@ object Store {
         }.getOrDefault(emptyList())
         _reminder.value = Reminder(p.getBoolean("rem", false), p.getInt("remH", 20), p.getInt("remM", 0))
         _defaultBrowser.value = p.getString("browser", Browsers.BUILTIN) ?: Browsers.BUILTIN
+        _email.value = p.getString("email", "") ?: ""
+        if (!p.getBoolean("en1", false)) {
+            // v1.5: the app went English — move the old Arabic defaults over too.
+            val en = defaults().associateBy { it.name }
+            val arabic = Regex("[\\u0600-\\u06FF]")
+            val fixed = _platforms.value.map { pl ->
+                pl.copy(
+                    unit = if (pl.unit == "\u0646\u0642\u0637\u0629") "pts" else pl.unit,
+                    note = if (arabic.containsMatchIn(pl.note)) en[pl.name]?.note ?: "" else pl.note,
+                )
+            }
+            _platforms.value = fixed
+            savePlatforms(ctx, fixed)
+            p.edit().putBoolean("en1", true).apply()
+        }
     }
 
     private fun savePlatforms(ctx: Context, list: List<Platform>) {
@@ -185,6 +203,11 @@ object Store {
     fun setDefaultBrowser(ctx: Context, pkg: String) {
         _defaultBrowser.value = pkg
         prefs(ctx).edit().putString("browser", pkg).apply()
+    }
+
+    fun setEmail(ctx: Context, v: String) {
+        _email.value = v.trim()
+        prefs(ctx).edit().putString("email", v.trim()).apply()
     }
 
     fun setReminder(ctx: Context, r: Reminder) {

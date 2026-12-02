@@ -21,8 +21,8 @@ object Remind {
 
     private fun channels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH_DAILY, "تذكير يومي", NotificationManager.IMPORTANCE_DEFAULT))
-        nm.createNotificationChannel(NotificationChannel(CH_PAYOUT, "جاهز للسحب", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CH_DAILY, "Daily reminder", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(CH_PAYOUT, "Ready to cash out", NotificationManager.IMPORTANCE_HIGH))
     }
 
     private fun openApp(ctx: Context) = PendingIntent.getActivity(
@@ -54,11 +54,11 @@ object Remind {
         channels(ctx)
         val shown = Store.platforms.value.filterNot { it.hidden }
         val ready = shown.filter { it.ready }
-        val text = if (ready.isNotEmpty()) "جاهز للسحب: " + ready.joinToString("، ") { it.name }
-        else "خد لفة على المنصات وشوف الاستبيانات الجديدة"
+        val text = if (ready.isNotEmpty()) "Ready to cash out: " + ready.joinToString(", ") { it.name }
+        else "Check your platforms for new surveys"
         val n = NotificationCompat.Builder(ctx, CH_DAILY)
             .setSmallIcon(R.drawable.ic_notif)
-            .setContentTitle("وقت الاستبيانات")
+            .setContentTitle("Survey time")
             .setContentText(text)
             .setContentIntent(openApp(ctx))
             .setAutoCancel(true)
@@ -70,8 +70,8 @@ object Remind {
         channels(ctx)
         val n = NotificationCompat.Builder(ctx, CH_PAYOUT)
             .setSmallIcon(R.drawable.ic_notif)
-            .setContentTitle("${pl.name} جاهزة للسحب")
-            .setContentText("رصيدك عدّى حد السحب — اسحب قبل ما تنسى")
+            .setContentTitle("${pl.name} is ready to cash out")
+            .setContentText("Your balance passed the payout minimum — cash out before you forget")
             .setContentIntent(openApp(ctx))
             .setAutoCancel(true)
             .build()
