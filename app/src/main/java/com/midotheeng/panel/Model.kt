@@ -129,7 +129,7 @@ object Store {
             JSONArray(p.getString("entries", "[]")).let { a -> List(a.length()) { Entry.fromJson(a.getJSONObject(it)) } }
         }.getOrDefault(emptyList())
         _reminder.value = Reminder(p.getBoolean("rem", false), p.getInt("remH", 20), p.getInt("remM", 0))
-        _defaultBrowser.value = p.getString("browser", "") ?: ""
+        _defaultBrowser.value = p.getString("browser", Browsers.BUILTIN) ?: Browsers.BUILTIN
     }
 
     private fun savePlatforms(ctx: Context, list: List<Platform>) {

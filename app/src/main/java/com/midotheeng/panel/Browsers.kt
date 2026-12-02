@@ -9,6 +9,9 @@ import android.widget.Toast
 data class Browser(val pkg: String, val label: String)
 
 object Browsers {
+    /** Special "package" meaning Panel's own browser. */
+    const val BUILTIN = "builtin"
+
     /** Every installed app that can open a web link (Chrome, Firefox, Samsung Internet, Edge …). */
     @Suppress("DEPRECATION")
     fun installed(ctx: Context): List<Browser> {
@@ -24,6 +27,7 @@ object Browsers {
 
     fun label(ctx: Context, pkg: String): String? =
         if (pkg.isBlank()) null
+        else if (pkg == BUILTIN) "متصفح Panel"
         else runCatching {
             val pm = ctx.packageManager
             pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
@@ -36,6 +40,7 @@ object Browsers {
         Store.clearNew(ctx, pl.id)
         val uri = Uri.parse(pl.url)
         val pkg = forPlatform(pl)
+        if (pkg == BUILTIN) { BrowserActivity.start(ctx, pl.url); return }
         fun go(p: String?): Boolean = runCatching {
             val i = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (!p.isNullOrBlank()) i.setPackage(p)

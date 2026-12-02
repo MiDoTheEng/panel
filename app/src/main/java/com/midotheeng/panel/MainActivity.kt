@@ -564,7 +564,7 @@ private fun BrowserPicker(current: String, firstOption: String, onPick: (String)
         title = { Text("افتح في") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                (listOf(Browser("", firstOption)) + list).forEach { b ->
+                (listOf(Browser("", firstOption), Browser(Browsers.BUILTIN, "متصفح Panel (جوه الأبليكيشن)")) + list).forEach { b ->
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onPick(b.pkg) }
                             .padding(vertical = 4.dp),
